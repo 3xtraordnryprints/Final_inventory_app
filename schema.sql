@@ -1,0 +1,12 @@
+DROP TABLE IF EXISTS items;
+
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    sku TEXT,
+    quantity INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    details TEXT,
+    notes TEXT,
+    created TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

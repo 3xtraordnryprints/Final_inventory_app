@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inventory Tracker</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@1/css/pico.min.css">
+    <style>
+        body { padding-bottom: 5rem; }
+        td { vertical-align: middle; }
+        .search-container { margin: 2rem 0; }
+        dialog { max-width: 640px; }
+        textarea { resize: vertical; }
+        .actions-cell { display: flex; justify-content: center; align-items: center; flex-wrap: nowrap; }
+        .actions-cell form, .actions-cell .edit-button { margin: 0 0.2rem; }
+        .quantity { font-weight: bold; min-width: 30px; text-align: center; }
+    </style>
+</head>
+<body>
+    <main class="container">
+        <h1 style="text-align: center;">Inventory Tracker</h1>
+        <article>
+            <header><strong>Add New Item</strong></header>
+            <form action="{{ url_for('add_item') }}" method="post">
+                <div class="grid">
+                    <label>Item Name*<input type="text" name="name" required></label>
+                    <label>Category*
+                        <select name="category" required>
+                            <option value="" disabled selected>Select a category</option>
+                            {% for cat in categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}
+                        </select>
+                    </label>
+                    <label>Quantity*<input type="number" name="quantity" value="0" required></label>
+                </div>
+                <div class="grid">
+                    <label>SKU / Item #<input type="text" name="sku"></label>
+                    <label>Details<input type="text" name="details"></label>
+                </div>
+                <button type="submit">Add Item</button>
+            </form>
+        </article>
+        <div class="search-container">
+            <form action="{{ url_for('search') }}" method="get">
+                <div class="grid">
+                    <input type="search" name="query" placeholder="Search..." value="{{ search_query or '' }}">
+                    <button type="submit">Search</button>
+                </div>
+            </form>
+        </div>
+        <h2>Current Inventory</h2>
+        {% if search_query %}<p>Showing results for: <strong>{{ search_query }}</strong> <a href="{{ url_for('index') }}">(Clear)</a></p>{% endif %}
+        <figure>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Category</th>
+                        <th>Name</th>
+                        <th>SKU</th>
+                        <th>Details</th>
+                        <th>Notes</th>
+                        <th style="text-align: center;">Quantity & Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in items %}
+                    <tr id="item-row-{{ item.id }}">
+                        <td data-label="Category"><strong>{{ item.category }}</strong></td>
+                        <td data-label="Name"><span class="item-name">{{ item.name }}</span></td>
+                        <td data-label="SKU"><span class="item-sku">{{ item.sku }}</span></td>
+                        <td data-label="Details"><span class="item-details">{{ item.details }}</span></td>
+                        <td data-label="Notes"><span class="item-notes">{{ item.notes }}</span></td>
+                        <td data-label="Actions" class="actions-cell">
+                            <span class="quantity" id="quantity-{{ item.id }}">{{ item.quantity }}</span>
+                            <form class="ajax-form" action="{{ url_for('update_quantity', item_id=item.id) }}" method="post">
+                                <input type="hidden" name="action" value="decrease"><button type="submit" class="secondary outline">-</button>
+                            </form>
+                            <form class="ajax-form" action="{{ url_for('update_quantity', item_id=item.id) }}" method="post">
+                                <input type="hidden" name="action" value="increase"><button type="submit" class="secondary outline">+</button>
+                            </form>
+                            <button class="edit-button secondary" data-itemid="{{ item.id }}">Edit</button>
+                            <form class="ajax-form" action="{{ url_for('delete_item', item_id=item.id) }}" method="post">
+                                <button type="submit" class="contrast outline">Del</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="6" style="text-align: center;">No items found.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </figure>
+    </main>
+    <dialog id="edit-modal">
+        <article>
+            <header>
+                <a href="#close" aria-label="Close" class="close" data-target="edit-modal"></a>
+                <strong>Edit Item</strong>
+            </header>
+            <form id="edit-form" method="post">
+                <input type="hidden" id="edit-item-id" name="item_id">
+                <div class="grid">
+                    <label>Item Name*<input type="text" id="edit-name" name="edit_name" required></label>
+                    <label>Category*
+                        <select id="edit-category" name="edit_category" required>
+                            {% for cat in categories %}<option value="{{ cat }}">{{ cat }}</option>{% endfor %}
+                        </select>
+                    </label>
+                </div>
+                <label>SKU / Item #<input type="text" id="edit-sku" name="edit_sku"></label>
+                <label>Details<input type="text" id="edit-details" name="edit_details"></label>
+                <label>Notes<textarea id="edit-notes" name="edit_notes"></textarea></label>
+                <footer>
+                    <button type="button" class="secondary" data-target="edit-modal">Cancel</button>
+                    <button type="submit">Save Changes</button>
+                </footer>
+            </form>
+        </article>
+    </dialog>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const editModal = document.getElementById('edit-modal');
+        const editForm = document.getElementById('edit-form');
+
+        const handleAjaxFormSubmit = (event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            // THIS IS THE FIX: We use getAttribute('action') to get the clean URL string.
+            const url = form.getAttribute('action');
+
+            const submitRequest = () => {
+                fetch(url, { method: 'POST', body: new FormData(form) })
+                    .then(response => {
+                        if (!response.ok) {
+                            return response.text().then(text => { throw new Error(`Server Error: ${response.status}. Body: ${text}`) });
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        if (data.success) {
+                            const itemId = url.split('/').pop();
+                            if (url.includes('/delete_item/')) {
+                                document.getElementById(`item-row-${itemId}`)?.remove();
+                            } else if (url.includes('/update_quantity/')) {
+                                const quantitySpan = document.getElementById(`quantity-${itemId}`);
+                                if (quantitySpan) quantitySpan.textContent = data.new_quantity;
+                            }
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Fetch error:', error);
+                        alert('A critical error occurred. Check the browser console.');
+                    });
+            };
+
+            if (url.includes('/delete_item/')) {
+                if (confirm('Are you sure you want to delete this item?')) submitRequest();
+            } else {
+                submitRequest();
+            }
+        };
+
+        const handleEditButtonClick = (event) => {
+            const itemId = event.currentTarget.dataset.itemid;
+            fetch(`/get_item/${itemId}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data) {
+                        editForm.action = `/edit_item/${data.id}`;
+                        document.getElementById('edit-name').value = data.name;
+                        document.getElementById('edit-category').value = data.category;
+                        document.getElementById('edit-sku').value = data.sku || '';
+                        document.getElementById('edit-details').value = data.details || '';
+                        document.getElementById('edit-notes').value = data.notes || '';
+                        editModal.showModal();
+                    }
+                });
+        };
+
+        const handleEditFormSubmit = (event) => {
+            event.preventDefault();
+            fetch(editForm.action, { method: 'POST', body: new FormData(editForm) })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        editModal.close();
+                        window.location.reload();
+                    } else {
+                        alert('Failed to save changes.');
+                    }
+                });
+        };
+
+        document.querySelectorAll('.ajax-form').forEach(form => form.addEventListener('submit', handleAjaxFormSubmit));
+        document.querySelectorAll('.edit-button').forEach(button => button.addEventListener('click', handleEditButtonClick));
+        editForm.addEventListener('submit', handleEditFormSubmit);
+        document.querySelectorAll('[data-target="edit-modal"]').forEach(el => el.addEventListener('click', () => editModal.close()));
+    });
+</script>
+    </body>
+</html>
